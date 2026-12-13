@@ -34,6 +34,10 @@ class MainActivity : AppCompatActivity() {
     private var lastTapAt = 0L
     private var pinching = false
     private var overlayStarted = false
+    private var swipeAnchorX = Float.NaN
+    private var swipeAnchorY = Float.NaN
+    private var swipeAnchorAt = 0L
+    private var lastSwipeAt = 0L
 
     private val cameraPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -141,10 +145,41 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             val index = points[8]
                             val thumb = points[4]
-                            val screenX = (1f - index.x()).coerceIn(0f, 1f) *
-                                resources.displayMetrics.widthPixels
-                            val screenY = index.y().coerceIn(0f, 1f) *
-                                resources.displayMetrics.heightPixels
+                            val screenWidth = resources.displayMetrics.widthPixels.toFloat()
+                            val screenHeight = resources.displayMetrics.heightPixels.toFloat()
+                            val screenX = (1f - index.x()).coerceIn(0f, 1f) * screenWidth
+                            val screenY = index.y().coerceIn(0f, 1f) * screenHeight
+
+                            // Open-palm swipe: use the palm centre as a deliberate navigation gesture.
+                            val openHand = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
+                                .all { (tip, pip) -> points[tip].y() < points[pip].y() }
+                            val palmX = (points[0].x() + points[5].x() + points[9].x() +
+                                points[13].x() + points[17].x()) / 5f
+                            val palmY = (points[0].y() + points[5].y() + points[9].y() +
+                                points[13].y() + points[17].y()) / 5f
+                            val now = System.currentTimeMillis()
+                            if (openHand && now - lastSwipeAt > 900L) {
+                                if (swipeAnchorX.isNaN() || now - swipeAnchorAt > 450L) {
+                                    swipeAnchorX = palmX
+                                    swipeAnchorY = palmY
+                                    swipeAnchorAt = now
+                                } else {
+                                    val dx = palmX - swipeAnchorX
+                                    val dy = palmY - swipeAnchorY
+                                    if (hypot(dx, dy) > 0.22f) {
+                                        val fromX = (1f - swipeAnchorX).coerceIn(0f, 1f) * screenWidth
+                                        val fromY = swipeAnchorY.coerceIn(0f, 1f) * screenHeight
+                                        val toX = (1f - palmX).coerceIn(0f, 1f) * screenWidth
+                                        val toY = palmY.coerceIn(0f, 1f) * screenHeight
+                                        AirOsAccessibilityService.instance?.swipe(fromX, fromY, toX, toY, 280L)
+                                        lastSwipeAt = now
+                                        swipeAnchorX = Float.NaN
+                                        runOnUiThread { status.text = "Open-palm swipe detected." }
+                                    }
+                                }
+                            } else if (!openHand) {
+                                swipeAnchorX = Float.NaN
+                            }
                             if (Settings.canDrawOverlays(this)) {
                                 val overlayIntent = Intent(this, CursorOverlayService::class.java)
                                 if (!overlayStarted) {
@@ -157,7 +192,6 @@ class MainActivity : AppCompatActivity() {
                             }
                             val pinchRatio = hypot(index.x() - thumb.x(), index.y() - thumb.y())
                             val isPinching = pinchRatio < 0.055f
-                            val now = System.currentTimeMillis()
                             if (isPinching && !pinching && now - lastTapAt > 600L) {
                                 AirOsAccessibilityService.instance?.tapAt(screenX, screenY)
                                 lastTapAt = now
