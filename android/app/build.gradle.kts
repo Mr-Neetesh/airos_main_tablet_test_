@@ -6,7 +6,6 @@ plugins {
 android {
     namespace = "com.airtouch.airos"
     compileSdk = 35
-
     defaultConfig {
         applicationId = "com.airtouch.airos"
         minSdk = 26
@@ -14,13 +13,7 @@ android {
         versionCode = 2
         versionName = "2.0.0"
     }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
-
+    buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -35,5 +28,5 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
-    implementation("com.google.mediapipe:tasks-vision:0.10.21")
+    implementation("com.google.mlkit:hand-detection:16.0.0-beta3")
 }
