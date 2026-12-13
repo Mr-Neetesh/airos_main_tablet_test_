@@ -17,10 +17,11 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.handdetection.HandDetection
-import com.google.mlkit.vision.handdetection.HandDetectorOptions
-import com.google.mlkit.vision.handdetection.HandLandmark
+import com.google.mediapipe.framework.image.MediaImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import java.util.concurrent.Executors
 import kotlin.math.hypot
 
@@ -28,15 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var preview: PreviewView
     private lateinit var status: TextView
     private val cameraExecutor = Executors.newSingleThreadExecutor()
-    private val detector by lazy {
-        HandDetection.getClient(
-            HandDetectorOptions.Builder()
-                .setPerformanceMode(HandDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setMinHandDetectionConfidence(0.65f)
-                .setMinTrackingConfidence(0.65f)
-                .build()
-        )
-    }
+    private var landmarker: HandLandmarker? = null
     private var lastTapAt = 0L
     private var pinching = false
     private var overlayStarted = false
@@ -50,6 +43,22 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
+        try {
+            val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()
+            val options = HandLandmarker.HandLandmarkerOptions.builder()
+                .setBaseOptions(base)
+                .setRunningMode(RunningMode.IMAGE)
+                .setNumHands(1)
+                .setMinHandDetectionConfidence(0.65f)
+                .setMinTrackingConfidence(0.65f)
+                .setMinHandPresenceConfidence(0.65f)
+                .build()
+            landmarker = HandLandmarker.createFromOptions(this, options)
+        } catch (error: Exception) {
+            status.text = "Hand model could not load: ${error.message}"
+            return
+        }
+
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else cameraPermission.launch(Manifest.permission.CAMERA)
@@ -67,7 +76,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(android.graphics.Color.WHITE)
         }
         status = TextView(this).apply {
-            text = "Starting camera…"
+            text = "Preparing on-device hand tracking…"
             textSize = 15f
             setTextColor(android.graphics.Color.LTGRAY)
             setPadding(0, 12, 0, 12)
@@ -89,7 +98,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val instructions = TextView(this).apply {
-            text = "Keep AirOS open during testing. Enable the accessibility service and overlay permission to control other apps. Move your index fingertip to position the cursor; pinch thumb and index finger to tap."
+            text = "Show one hand to the front camera. Move your index fingertip to position the cursor; pinch thumb and index finger to tap. Accessibility permission is required for touch injection."
             setTextColor(android.graphics.Color.LTGRAY)
             textSize = 13f
             setPadding(0, 10, 0, 0)
@@ -118,51 +127,49 @@ class MainActivity : AppCompatActivity() {
                 if (mediaImage == null) {
                     proxy.close()
                 } else {
-                    val input = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
-                    detector.process(input)
-                        .addOnSuccessListener { detectedHands ->
-                            if (detectedHands.isEmpty()) {
-                                runOnUiThread { status.text = "No hand detected — show one hand to the camera." }
-                                pinching = false
-                            } else {
-                                val hand = detectedHands.first()
-                                val index = hand.getLandmark(HandLandmark.INDEX_FINGER_TIP)
-                                val thumb = hand.getLandmark(HandLandmark.THUMB_TIP)
-                                val width = proxy.width.toFloat().coerceAtLeast(1f)
-                                val height = proxy.height.toFloat().coerceAtLeast(1f)
-                                val screenX = (1f - index.position.x / width).coerceIn(0f, 1f) *
-                                    resources.displayMetrics.widthPixels
-                                val screenY = (index.position.y / height).coerceIn(0f, 1f) *
-                                    resources.displayMetrics.heightPixels
-
-                                if (Settings.canDrawOverlays(this)) {
-                                    val overlayIntent = Intent(this, CursorOverlayService::class.java)
-                                    if (!overlayStarted) {
-                                        startService(overlayIntent)
-                                        overlayStarted = true
-                                    }
-                                    overlayIntent.putExtra("x", screenX)
-                                    overlayIntent.putExtra("y", screenY)
+                    try {
+                        val mpImage = MediaImageBuilder(mediaImage)
+                            .setRotation(proxy.imageInfo.rotationDegrees)
+                            .build()
+                        val result: HandLandmarkerResult? = landmarker?.detect(mpImage)
+                        val points = result?.landmarks()?.firstOrNull()
+                        if (points == null || points.size <= 8) {
+                            runOnUiThread { status.text = "No hand detected — show one hand to the camera." }
+                            pinching = false
+                        } else {
+                            val index = points[8]
+                            val thumb = points[4]
+                            val screenX = (1f - index.x()).coerceIn(0f, 1f) *
+                                resources.displayMetrics.widthPixels
+                            val screenY = index.y().coerceIn(0f, 1f) *
+                                resources.displayMetrics.heightPixels
+                            if (Settings.canDrawOverlays(this)) {
+                                val overlayIntent = Intent(this, CursorOverlayService::class.java)
+                                if (!overlayStarted) {
                                     startService(overlayIntent)
+                                    overlayStarted = true
                                 }
-
-                                val pinchRatio = hypot(
-                                    index.position.x - thumb.position.x,
-                                    index.position.y - thumb.position.y
-                                ) / width
-                                val isPinching = pinchRatio < 0.055f
-                                val now = System.currentTimeMillis()
-                                if (isPinching && !pinching && now - lastTapAt > 600L) {
-                                    AirOsAccessibilityService.instance?.tapAt(screenX, screenY)
-                                    lastTapAt = now
-                                    runOnUiThread { status.text = "Air Tap — pinch detected." }
-                                } else {
-                                    runOnUiThread { status.text = "Hand tracked — move index; pinch to tap." }
-                                }
-                                pinching = isPinching
+                                overlayIntent.putExtra("x", screenX)
+                                overlayIntent.putExtra("y", screenY)
+                                startService(overlayIntent)
                             }
+                            val pinchRatio = hypot(index.x() - thumb.x(), index.y() - thumb.y())
+                            val isPinching = pinchRatio < 0.055f
+                            val now = System.currentTimeMillis()
+                            if (isPinching && !pinching && now - lastTapAt > 600L) {
+                                AirOsAccessibilityService.instance?.tapAt(screenX, screenY)
+                                lastTapAt = now
+                                runOnUiThread { status.text = "Pinch detected — tap sent if accessibility is enabled." }
+                            } else {
+                                runOnUiThread { status.text = "Hand tracked — move index; pinch to tap." }
+                            }
+                            pinching = isPinching
                         }
-                        .addOnCompleteListener { proxy.close() }
+                    } catch (error: Exception) {
+                        runOnUiThread { status.text = "Tracking error: ${error.message}" }
+                    } finally {
+                        proxy.close()
+                    }
                 }
             }
             provider.unbindAll()
@@ -173,7 +180,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         cameraExecutor.shutdown()
-        if (::preview.isInitialized) stopService(Intent(this, CursorOverlayService::class.java))
-        if (this::class.java.desiredAssertionStatus()) Unit
+        landmarker?.close()
+        if (overlayStarted) stopService(Intent(this, CursorOverlayService::class.java))
     }
 }
