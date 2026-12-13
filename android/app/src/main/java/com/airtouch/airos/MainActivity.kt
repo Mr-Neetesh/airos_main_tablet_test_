@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.google.mediapipe.framework.image.MediaImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import java.util.concurrent.Executors
@@ -128,10 +129,11 @@ class MainActivity : AppCompatActivity() {
                     proxy.close()
                 } else {
                     try {
-                        val mpImage = MediaImageBuilder(mediaImage)
-                            .setRotation(proxy.imageInfo.rotationDegrees)
+                        val mpImage = MediaImageBuilder(mediaImage).build()
+                        val imageOptions = ImageProcessingOptions.builder()
+                            .setRotationDegrees(proxy.imageInfo.rotationDegrees)
                             .build()
-                        val result: HandLandmarkerResult? = landmarker?.detect(mpImage)
+                        val result: HandLandmarkerResult? = landmarker?.detect(mpImage, imageOptions)
                         val points = result?.landmarks()?.firstOrNull()
                         if (points == null || points.size <= 8) {
                             runOnUiThread { status.text = "No hand detected — show one hand to the camera." }
