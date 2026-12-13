@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">AirOS</string>
+    <string name="accessibility_description">Allows AirOS to perform taps and swipe gestures when you explicitly enable gesture control.</string>
+</resources>
