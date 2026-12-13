@@ -28,5 +28,5 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
-    implementation("com.google.mlkit:hand-detection:16.0.0-beta3")
+    implementation("com.google.mediapipe:tasks-vision:0.10.21")
 }
